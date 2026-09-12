@@ -1,0 +1,76 @@
+# =========================================
+# InsightStream .gitignore
+# =========================================
+
+# ---- Secrets & environment ----
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+**/secrets/**
+**/*credentials*
+**/*secret*
+!**/decisions/**
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# ---- Terraform ----
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+.terraform.lock.hcl
+crash.log
+crash.*.log
+
+# ---- Databricks ----
+.databricks/
+*.dbc
+
+# ---- dbt ----
+dbt/target/
+dbt/dbt_packages/
+dbt/logs/
+dbt/.user.yml
+
+# ---- Generated synthetic data (never commit datasets) ----
+data-generator/output/
+data-generator/generator_truth/
+data-generator/metadata/
+**/*.parquet
+**/*.csv
+!data-generator/schemas/**/*.csv
+**/*.jsonl
+
+# ---- Jupyter ----
+.ipynb_checkpoints/
+
+# ---- OS / Editor ----
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# ---- Logs ----
+*.log
+logs/
+
+# ---- Build artifacts ----
+dist/
+build/
+*.egg
+node_modules/
