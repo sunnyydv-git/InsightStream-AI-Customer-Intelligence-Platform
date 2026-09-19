@@ -89,8 +89,8 @@ BRONZE_TABLES: list[BronzeTableConfig] = [
     BronzeTableConfig("saas", "invoices", "saas_invoices"),
     BronzeTableConfig("saas", "usage_events", "saas_usage_events"),
     # --- Shared ---
-    BronzeTableConfig("shared", "customer_addresses", "shared_customer_addresses"),
-    BronzeTableConfig("shared", "customer_preferences", "shared_customer_preferences"),
+    BronzeTableConfig("shared", "addresses", "shared_customer_addresses"),
+    BronzeTableConfig("shared", "preferences", "shared_customer_preferences"),
     BronzeTableConfig("shared", "support_tickets", "shared_support_tickets"),
     BronzeTableConfig("shared", "campaigns", "shared_campaigns"),
     BronzeTableConfig("shared", "campaign_events", "shared_campaign_events"),
