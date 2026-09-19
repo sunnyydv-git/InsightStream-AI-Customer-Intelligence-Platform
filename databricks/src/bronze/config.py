@@ -4,24 +4,36 @@ Bronze ingestion configuration.
 This is the single place that lists every Raw source table currently being ingested into
 Bronze. Adding a new table to Bronze means adding one entry here — not writing a new notebook.
 
-Nothing in this file is a secret. The storage account name is a resource name (see root
-README "Environments" section), not a credential — access is granted through the existing
-Unity Catalog external location + managed identity/service credential, not a storage key.
+Nothing in this file is a secret. The storage account and container names are resource names
+(see root README "Environments" section and .env.example), not credentials — read access to
+ADLS Gen2 is granted entirely through the existing Unity Catalog Storage Credential and
+External Location, not a storage key, SAS token, or mount.
 """
 
 import os
 from dataclasses import dataclass
 
-# ADLS Gen2 storage account backing the `raw` container, via the existing Unity Catalog
-# external location. No storage keys, SAS tokens, or mounts are used to read this path —
-# access is governed entirely by Unity Catalog + the workspace's managed identity.
+# ADLS Gen2 location backing Raw, reached exclusively through the existing Unity Catalog
+# configuration:
 #
-# Read from the `ADLS_ACCOUNT_NAME` env var / Databricks job parameter (see .env.example)
-# rather than hardcoded here, since the two known references to this resource in the repo
-# disagree (root README lists `stinsightstreamdev01`; .env.example lists `insightstream`).
-# Confirm the real value against the Unity Catalog external location before running.
-RAW_STORAGE_ACCOUNT = os.environ.get("ADLS_ACCOUNT_NAME", "stinsightstreamdev01")
-RAW_CONTAINER = os.environ.get("ADLS_FILESYSTEM_RAW", "raw")
+#   Databricks Serverless -> Unity Catalog -> Storage Credential (cred_insightstream_adls)
+#   -> External Location (loc_insightstream_adls) -> Access Connector (ac-insightstream-dev)
+#   -> ADLS Gen2 (stinsightstreamdev01)
+#
+# No storage account key, SAS token, or mount is configured anywhere in this module — Unity
+# Catalog vends the credential automatically for any path underneath the registered External
+# Location. That only works if the abfss:// path built here actually falls inside that
+# location, so the values below must match it exactly:
+#
+#   abfss://insightstream@stinsightstreamdev01.dfs.core.windows.net/raw/...
+#
+# i.e. a single ADLS container named `insightstream` (per `ADLS_ACCOUNT_NAME` in
+# .env.example — the name is a pre-existing repo convention, even though it denotes the
+# container/filesystem, not the storage account), with `raw` as a folder inside it
+# (`ADLS_FILESYSTEM_RAW`), not a separate container.
+RAW_STORAGE_ACCOUNT = os.environ.get("AZURE_STORAGE_ACCOUNT", "stinsightstreamdev01")
+RAW_CONTAINER = os.environ.get("ADLS_ACCOUNT_NAME", "insightstream")
+RAW_ROOT_FOLDER = os.environ.get("ADLS_FILESYSTEM_RAW", "raw")
 
 # Unity Catalog destination for all Bronze tables.
 BRONZE_CATALOG = "insightstream_dev"
@@ -42,7 +54,7 @@ class BronzeTableConfig:
         """abfss:// path to the source data in ADLS Gen2 Raw, via the UC external location."""
         return (
             f"abfss://{RAW_CONTAINER}@{RAW_STORAGE_ACCOUNT}.dfs.core.windows.net/"
-            f"{self.domain}/{self.source_table}"
+            f"{RAW_ROOT_FOLDER}/{self.domain}/{self.source_table}"
         )
 
     @property
