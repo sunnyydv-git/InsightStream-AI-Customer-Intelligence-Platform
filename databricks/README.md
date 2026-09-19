@@ -5,19 +5,24 @@ Notebooks, reusable PySpark/Python source code, jobs, and workflows for lakehous
 
 ## Status
 
-🚧 In Progress. **Bronze ingestion is implemented** (see below). Silver, identity resolution, ML
-feature engineering, and streaming processing are still ⏳ Planned.
+🚧 In Progress. **Bronze ingestion and the Silver transformation framework are implemented**
+(see below). Identity resolution, ML feature engineering, and streaming processing are still
+⏳ Planned.
 
 ## Structure
 
 ```
 databricks/
 ├── notebooks/
-│   └── bronze_ingestion.py   # Thin orchestration notebook — calls into src/bronze
+│   ├── bronze_ingestion.py       # Thin orchestration notebook — calls into src/bronze
+│   └── silver_transformation.py  # Thin orchestration notebook — calls into src/silver
 ├── src/
-│   └── bronze/                # Reusable Bronze ingestion module
-│       ├── config.py           # Registry of Raw -> Bronze table mappings
-│       └── ingestion.py        # Read Raw Parquet, add metadata, write Delta to Unity Catalog
+│   ├── bronze/                    # Reusable Bronze ingestion module
+│   │   ├── config.py               # Registry of Raw -> Bronze table mappings
+│   │   └── ingestion.py            # Read Raw Parquet, add metadata, write Delta to Unity Catalog
+│   └── silver/                    # Reusable Bronze -> Silver transformation module
+│       ├── config.py               # Registry of 24 Bronze -> Silver mappings and key rules
+│       └── transformation.py       # Cleaning, deduplication, and Delta write functions
 ├── jobs/         # Job definitions (Bronze/Silver/identity-resolution/feature-engineering jobs)
 └── workflows/    # Databricks Workflows definitions
 ```
@@ -50,7 +55,8 @@ Bronze is the **technical landing layer** inside the lakehouse: source data beco
 Delta table with almost no interpretation of its meaning. Per [ADR-006](../architecture/decisions/ADR-006-medallion-architecture.md),
 Bronze's single responsibility is Delta conversion, ingestion metadata, and schema handling —
 nothing else. Business cleaning, deduplication, standardization, and identity resolution are
-explicitly out of scope for Bronze and belong to Silver, which is not implemented yet.
+explicitly out of scope for Bronze. The first three are handled by the implemented Silver
+framework; identity resolution remains out of scope.
 
 Concretely, the current Bronze implementation:
 
@@ -120,8 +126,8 @@ relative to the `raw` ADLS Gen2 container.
 | SaaS       | `raw/saas/subscriptions`             | `insightstream_dev.bronze.saas_subscriptions` |
 | SaaS       | `raw/saas/invoices`                  | `insightstream_dev.bronze.saas_invoices` |
 | SaaS       | `raw/saas/usage_events`              | `insightstream_dev.bronze.saas_usage_events` |
-| Shared     | `raw/shared/customer_addresses`      | `insightstream_dev.bronze.shared_customer_addresses` |
-| Shared     | `raw/shared/customer_preferences`    | `insightstream_dev.bronze.shared_customer_preferences` |
+| Shared     | `raw/shared/addresses`               | `insightstream_dev.bronze.shared_customer_addresses` |
+| Shared     | `raw/shared/preferences`             | `insightstream_dev.bronze.shared_customer_preferences` |
 | Shared     | `raw/shared/support_tickets`         | `insightstream_dev.bronze.shared_support_tickets` |
 | Shared     | `raw/shared/campaigns`               | `insightstream_dev.bronze.shared_campaigns` |
 | Shared     | `raw/shared/campaign_events`         | `insightstream_dev.bronze.shared_campaign_events` |
@@ -169,3 +175,31 @@ checkout on **Serverless** compute:
 
 No jobs/workflow definition exists yet for this — it is currently run manually, matching the
 "MVP/bootstrap load" scope of this phase.
+
+## Silver Layer (Implemented)
+
+Silver is a configuration-driven, bootstrap transformation from governed Bronze Delta tables to
+managed Delta tables in `insightstream_dev.silver`. It has the same 24 table names as Bronze and
+never reads ADLS Raw directly.
+
+For every configured table, `src/silver/transformation.py`:
+
+- normalizes source column headers to lower `snake_case`, rejecting ambiguous collisions;
+- trims business string values and converts whitespace-only strings to null;
+- preserves numeric, date, timestamp, and Bronze audit-column types and values;
+- applies a configured business-key deduplication rule when that key is present, removing rows
+  with null keys; otherwise it removes exact duplicate rows only; and
+- retains `_ingested_at`, `_source_file`, and `_ingestion_date`, then adds `_transformed_at`.
+
+It does not impute business data, resolve identities, build Customer 360, or implement Gold, ML,
+streaming, or quarantine processing. The configuration contains the 24 explicit Bronze -> Silver
+mappings and their table-specific identifier keys; output tables retain their Bronze table names.
+
+### Running it
+
+Open [`notebooks/silver_transformation.py`](notebooks/silver_transformation.py) from a Databricks
+Repo checkout on Serverless compute. Set the `silver_table` widget to `all` for the complete
+registry or a destination table such as `ecommerce_orders` for a single-table run. The notebook
+creates the Silver schema if needed, validates that each Bronze source exists, prints Bronze and
+Silver row counts, and prints the output table name and resulting schema. Silver writes use Delta
+`overwrite` mode with schema overwrite, consistent with the Bronze bootstrap implementation.
