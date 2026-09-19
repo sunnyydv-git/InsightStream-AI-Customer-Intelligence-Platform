@@ -4,9 +4,10 @@
 multiple business domains, builds a unified Customer 360, analyzes customer behavior, predicts
 outcomes, and uses AI to help businesses make decisions and take action.
 
-> Status: **Foundation stage.** This repository currently contains architecture, structure, and
-> documentation only. No pipelines, notebooks, dbt models, ML, or AI components are implemented yet.
-> See [Development Roadmap](#development-roadmap) for what's planned vs. in progress vs. done.
+> Status: **Foundation stage.** The Databricks **Bronze ingestion layer** is implemented (see
+> [databricks/](databricks/)); dbt models, Silver/identity resolution, ML, and AI components are
+> not implemented yet. See [Development Roadmap](#development-roadmap) for what's planned vs. in
+> progress vs. done.
 
 ---
 
@@ -145,7 +146,7 @@ Status legend: ✅ Completed · 🚧 In Progress · ⏳ Planned
 | 2 | Terraform: core Azure infrastructure (dev) | ⏳ Planned |
 | 3 | ADF ingestion pipelines (batch) | ⏳ Planned |
 | 4 | Event Hubs streaming ingestion | ⏳ Planned |
-| 5 | Databricks Bronze/Silver processing | ⏳ Planned |
+| 5 | Databricks Bronze/Silver processing | 🚧 In Progress (Bronze implemented; Silver ⏳ Planned) |
 | 6 | Identity resolution & canonical customer model | ⏳ Planned |
 | 7 | dbt Gold marts (Customer 360, analytics) | ⏳ Planned |
 | 8 | ML features & models | ⏳ Planned |
