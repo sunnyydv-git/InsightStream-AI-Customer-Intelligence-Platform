@@ -25,10 +25,14 @@ from bronze.config import BronzeTableConfig, BRONZE_CATALOG, BRONZE_SCHEMA
 
 
 def _with_ingestion_metadata(df: DataFrame) -> DataFrame:
-    """Add technical ingestion metadata columns without touching source columns."""
+    """Add technical ingestion metadata columns without touching source columns.
+
+    Uses the `_metadata.file_path` hidden column rather than `input_file_name()` — Unity
+    Catalog does not support `input_file_name()` (UC_COMMAND_NOT_SUPPORTED).
+    """
     return (
         df.withColumn("_ingested_at", F.current_timestamp())
-        .withColumn("_source_file", F.input_file_name())
+        .withColumn("_source_file", F.col("_metadata.file_path"))
         .withColumn("_ingestion_date", F.current_date())
     )
 

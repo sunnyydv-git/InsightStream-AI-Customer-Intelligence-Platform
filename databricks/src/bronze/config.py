@@ -54,7 +54,7 @@ class BronzeTableConfig:
         """abfss:// path to the source data in ADLS Gen2 Raw, via the UC external location."""
         return (
             f"abfss://{RAW_CONTAINER}@{RAW_STORAGE_ACCOUNT}.dfs.core.windows.net/"
-            f"{RAW_ROOT_FOLDER}/{self.domain}/{self.source_table}"
+            f"{RAW_ROOT_FOLDER}/{self.domain}/{self.source_table}/"
         )
 
     @property
