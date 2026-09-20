@@ -173,8 +173,8 @@ def _ambiguous_records(signal_rows: DataFrame, profiles: DataFrame) -> DataFrame
     )
 
 
-def _strong_edges(signal_rows: DataFrame, profiles: DataFrame) -> DataFrame:
-    """Create unambiguous cross-domain links for the three accepted strong signals."""
+def _accepted_signal_memberships(signal_rows: DataFrame, profiles: DataFrame) -> DataFrame:
+    """Build bounded memberships for unambiguous, cross-domain strong-signal groups."""
     usable = (
         signal_rows.join(profiles, ["signal_type", "signal_value"])
         .filter(
@@ -184,94 +184,34 @@ def _strong_edges(signal_rows: DataFrame, profiles: DataFrame) -> DataFrame:
         )
         .select("_record_key", "source_system", "signal_type", "signal_value")
     )
-    left = usable.alias("left")
-    right = usable.alias("right")
-    return (
-        left.join(
-            right,
-            (F.col("left.signal_type") == F.col("right.signal_type"))
-            & (F.col("left.signal_value") == F.col("right.signal_value"))
-            & (F.col("left.source_system") != F.col("right.source_system"))
-            & (F.col("left._record_key") < F.col("right._record_key")),
-        )
-        .select(
-            F.col("left._record_key").alias("left_record_key"),
-            F.col("right._record_key").alias("right_record_key"),
-            F.col("left.signal_type").alias("signal_type"),
-        )
-        .dropDuplicates()
+    group_anchors = usable.groupBy("signal_type", "signal_value").agg(
+        F.min("_record_key").alias("group_anchor")
+    )
+    return usable.join(group_anchors, ["signal_type", "signal_value"]).select(
+        "_record_key", "signal_type", "signal_value", "group_anchor"
     )
 
 
-def _conflict_records(edges: DataFrame) -> DataFrame:
-    """Find records whose different strong signals point to different source records."""
-    directed = edges.select(
-        F.col("left_record_key").alias("_record_key"),
-        F.col("right_record_key").alias("target_record_key"),
-        "signal_type",
-    ).unionByName(
-        edges.select(
-            F.col("right_record_key").alias("_record_key"),
-            F.col("left_record_key").alias("target_record_key"),
-            "signal_type",
-        )
-    )
+def _conflict_records(memberships: DataFrame) -> DataFrame:
+    """Conservatively flag every group touched by more than one strong signal type.
+
+    The MVP intentionally does not perform transitive graph propagation. A record that belongs
+    to multiple accepted strong-signal groups, and every direct member of those groups, is marked
+    as a conflict instead of being recursively merged.
+    """
     conflict_seeds = (
-        directed.groupBy("_record_key")
-        .agg(
-            F.countDistinct("target_record_key").alias("target_count"),
-            F.countDistinct("signal_type").alias("signal_count"),
-        )
-        .filter((F.col("target_count") > 1) & (F.col("signal_count") > 1))
+        memberships.groupBy("_record_key")
+        .agg(F.countDistinct("signal_type").alias("strong_signal_type_count"))
+        .filter(F.col("strong_signal_type_count") > 1)
         .select("_record_key")
     )
-    # A record with conflicting evidence cannot be safely joined, nor can either direct target
-    # of that conflicting evidence. Flag all of them instead of retaining a partial merge.
-    involved = edges.join(
-        conflict_seeds.alias("left_conflict"),
-        edges.left_record_key == F.col("left_conflict._record_key"),
-        "inner",
-    ).select(F.col("right_record_key").alias("_record_key")).unionByName(
-        edges.join(
-            conflict_seeds.alias("right_conflict"),
-            edges.right_record_key == F.col("right_conflict._record_key"),
-            "inner",
-        ).select(F.col("left_record_key").alias("_record_key"))
-    )
-    return conflict_seeds.unionByName(involved).distinct()
-
-
-def _remove_flagged_edges(edges: DataFrame, ambiguous: DataFrame, conflicts: DataFrame) -> DataFrame:
-    """Prevent ambiguous or conflicting records from entering accepted components."""
-    flagged = ambiguous.unionByName(conflicts).distinct()
+    conflict_groups = memberships.join(conflict_seeds, "_record_key").select(
+        "signal_type", "signal_value"
+    ).distinct()
     return (
-        edges.join(flagged, edges.left_record_key == flagged._record_key, "left_anti")
-        .join(flagged, edges.right_record_key == flagged._record_key, "left_anti")
-    )
-
-
-def _component_labels(records: DataFrame, accepted_edges: DataFrame) -> DataFrame:
-    """Assign each accepted component its deterministic minimum source-record anchor.
-
-    Ambiguous signals and records with conflicting strong signals have already been excluded.
-    Each remaining signal group has at most one record per source system, and this resolver emits
-    every pair in that group. Therefore every accepted component is a direct same-signal clique,
-    not a multi-hop chain; its minimum direct neighbor is its component minimum. This avoids
-    iterative graph plans and unsupported Serverless DataFrame caching.
-    """
-    neighbors = accepted_edges.select(
-        F.col("left_record_key").alias("_record_key"), F.col("right_record_key").alias("neighbor_key")
-    ).unionByName(
-        accepted_edges.select(
-            F.col("right_record_key").alias("_record_key"), F.col("left_record_key").alias("neighbor_key")
-        )
-    ).groupBy("_record_key").agg(F.min("neighbor_key").alias("minimum_neighbor_key"))
-    return records.select("_record_key").join(neighbors, "_record_key", "left").select(
-        "_record_key",
-        F.least(
-            F.col("_record_key"),
-            F.coalesce(F.col("minimum_neighbor_key"), F.col("_record_key")),
-        ).alias("component_anchor"),
+        memberships.join(conflict_groups, ["signal_type", "signal_value"])
+        .select("_record_key")
+        .distinct()
     )
 
 
@@ -307,26 +247,27 @@ def resolve_customer_identities(identity_inputs: DataFrame) -> DataFrame:
     signal_rows = _strong_signal_rows(records)
     profiles = _signal_profiles(signal_rows)
     ambiguous = _ambiguous_records(signal_rows, profiles)
-    edges = _strong_edges(signal_rows, profiles)
-    conflicts = _conflict_records(edges)
-    accepted_edges = _remove_flagged_edges(edges, ambiguous, conflicts)
-    labels = _component_labels(records, accepted_edges)
-
-    component_sizes = labels.groupBy("component_anchor").agg(F.count("*").alias("component_size"))
+    memberships = _accepted_signal_memberships(signal_rows, profiles)
+    memberships = memberships.join(ambiguous, "_record_key", "left_anti")
+    conflicts = _conflict_records(memberships)
+    accepted_memberships = memberships.join(conflicts, "_record_key", "left_anti")
     accepted_signals = (
-        accepted_edges.select(
-            F.col("left_record_key").alias("_record_key"), "signal_type"
-        ).unionByName(
-            accepted_edges.select(F.col("right_record_key").alias("_record_key"), "signal_type")
-        )
+        accepted_memberships
         .groupBy("_record_key")
-        .agg(F.sort_array(F.collect_set("signal_type")).alias("match_signals"))
+        .agg(
+            F.min("group_anchor").alias("component_anchor"),
+            F.sort_array(F.collect_set("signal_type")).alias("match_signals"),
+        )
+    )
+    labels = records.select("_record_key").join(accepted_signals, "_record_key", "left").select(
+        "_record_key",
+        F.coalesce(F.col("component_anchor"), F.col("_record_key")).alias("component_anchor"),
+        "match_signals",
     )
 
     eligible_for_candidates = (
         records.join(labels, "_record_key")
-        .join(component_sizes, "component_anchor")
-        .filter(F.col("component_size") == 1)
+        .filter(F.col("match_signals").isNull())
         .join(ambiguous, "_record_key", "left_anti")
         .join(conflicts, "_record_key", "left_anti")
         .select(
@@ -366,17 +307,16 @@ def resolve_customer_identities(identity_inputs: DataFrame) -> DataFrame:
     empty_signals = F.expr("CAST(array() AS ARRAY<STRING>)")
     resolved = (
         records.join(labels, "_record_key")
-        .join(component_sizes, "component_anchor")
-        .join(accepted_signals, "_record_key", "left")
         .join(ambiguous.withColumn("is_ambiguous", F.lit(True)), "_record_key", "left")
         .join(conflicts.withColumn("is_conflict", F.lit(True)), "_record_key", "left")
         .join(candidate_anchors, "_record_key", "left")
+        .withColumn("is_matched", F.col("match_signals").isNotNull())
         .withColumn("match_signals", F.coalesce(F.col("match_signals"), empty_signals))
         .withColumn(
             "match_status",
             F.when(F.col("is_conflict"), F.lit("conflict"))
             .when(F.col("is_ambiguous"), F.lit("ambiguous"))
-            .when(F.col("component_size") > 1, F.lit("matched"))
+            .when(F.col("is_matched"), F.lit("matched"))
             .when(F.col("has_candidate"), F.lit("candidate"))
             .otherwise(F.lit("unmatched")),
         )
