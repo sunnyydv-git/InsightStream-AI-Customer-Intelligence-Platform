@@ -52,6 +52,12 @@ def _normalize_country(column: Column) -> Column:
     return F.lower(_blank_to_null(column))
 
 
+def _try_cast_column(column_name: str, data_type: str) -> Column:
+    """Use Spark's tolerant cast so deliberately corrupt source values become null."""
+    escaped_name = column_name.replace("`", "``")
+    return F.expr(f"try_cast(`{escaped_name}` AS {data_type})")
+
+
 def _required_columns(source: CustomerIdentitySourceConfig) -> set[str]:
     columns = {
         source.customer_id_column,
@@ -77,7 +83,7 @@ def _project_source(spark: SparkSession, source: CustomerIdentitySourceConfig) -
 
     phone = _normalize_phone(F.col(source.phone_column)) if source.phone_column else F.lit(None).cast("string")
     date_of_birth = (
-        F.to_date(F.col(source.date_of_birth_column))
+        _try_cast_column(source.date_of_birth_column, "DATE")
         if source.date_of_birth_column
         else F.lit(None).cast("date")
     )
@@ -91,7 +97,7 @@ def _project_source(spark: SparkSession, source: CustomerIdentitySourceConfig) -
         _normalize_name(F.col(source.last_name_column)).alias("last_name_normalized"),
         date_of_birth.alias("date_of_birth_normalized"),
         _normalize_country(F.col(source.country_column)).alias("country_normalized"),
-        F.col(source.transformed_at_column).cast("timestamp").alias("source_transformed_at"),
+        _try_cast_column(source.transformed_at_column, "TIMESTAMP").alias("source_transformed_at"),
     )
 
 
