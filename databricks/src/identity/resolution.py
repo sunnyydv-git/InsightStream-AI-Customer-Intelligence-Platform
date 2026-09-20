@@ -4,6 +4,7 @@ from functools import reduce
 
 from pyspark.sql import Column, DataFrame, SparkSession
 from pyspark.sql import functions as F
+from pyspark import StorageLevel
 
 from identity.config import (
     CATALOG,
@@ -252,16 +253,24 @@ def _remove_flagged_edges(edges: DataFrame, ambiguous: DataFrame, conflicts: Dat
 
 def _component_labels(records: DataFrame, accepted_edges: DataFrame, max_iterations: int = 50) -> DataFrame:
     """Find deterministic connected components with iterative minimum-anchor propagation."""
-    labels = records.select("_record_key").withColumn("component_anchor", F.col("_record_key"))
+    # The graph is small but reused during every propagation pass. Materializing the two changing
+    # inputs prevents Spark from re-planning all preceding signal joins on each iteration.
+    labels = (
+        records.select("_record_key")
+        .withColumn("component_anchor", F.col("_record_key"))
+        .persist(StorageLevel.MEMORY_AND_DISK)
+    )
+    labels.count()
     connections = accepted_edges.select(
         F.col("left_record_key").alias("_record_key"), F.col("right_record_key").alias("neighbor_key")
     ).unionByName(
         accepted_edges.select(
             F.col("right_record_key").alias("_record_key"), F.col("left_record_key").alias("neighbor_key")
         )
-    ).dropDuplicates()
+    ).dropDuplicates().persist(StorageLevel.MEMORY_AND_DISK)
 
-    if connections.limit(1).count() == 0:
+    if connections.count() == 0:
+        connections.unpersist()
         return labels
 
     for _ in range(max_iterations):
@@ -276,26 +285,41 @@ def _component_labels(records: DataFrame, accepted_edges: DataFrame, max_iterati
             .groupBy("_record_key")
             .agg(F.min("neighbor_anchor").alias("neighbor_anchor"))
         )
-        updated = labels.join(neighbor_labels, "_record_key", "left").select(
-            "_record_key",
-            F.least(F.col("component_anchor"), F.col("neighbor_anchor")).alias("component_anchor"),
+        updated = (
+            labels.join(neighbor_labels, "_record_key", "left")
+            .select(
+                "_record_key",
+                F.least(F.col("component_anchor"), F.col("neighbor_anchor")).alias("component_anchor"),
+            )
+            .persist(StorageLevel.MEMORY_AND_DISK)
         )
-        changed = (
+        # This one-row aggregate both detects convergence and fully materializes ``updated`` for
+        # the next pass. It replaces the prior repeated full-plan count checks.
+        has_changes = (
             updated.alias("updated")
             .join(labels.alias("current"), "_record_key")
-            .filter(F.col("updated.component_anchor") != F.col("current.component_anchor"))
-            .limit(1)
-            .count()
+            .agg(
+                F.max(
+                    F.when(
+                        F.col("updated.component_anchor") != F.col("current.component_anchor"), F.lit(1)
+                    ).otherwise(F.lit(0))
+                ).alias("has_changes")
+            )
+            .first()["has_changes"]
         )
-        labels = updated
-        if changed == 0:
+        if has_changes == 0:
+            updated.unpersist()
+            connections.unpersist()
             return labels
+        labels.unpersist()
+        labels = updated
+    connections.unpersist()
     raise RuntimeError("Identity component labeling did not converge within 50 iterations")
 
 
-def _weak_candidate_edges(records: DataFrame) -> DataFrame:
+def _weak_candidate_edges(candidate_records: DataFrame) -> DataFrame:
     """Return non-merging cross-domain name-and-country candidate pairs."""
-    eligible = records.filter(
+    eligible = candidate_records.filter(
         F.col("first_name_normalized").isNotNull()
         & F.col("last_name_normalized").isNotNull()
         & F.col("country_normalized").isNotNull()
@@ -321,11 +345,11 @@ def _weak_candidate_edges(records: DataFrame) -> DataFrame:
 
 def resolve_customer_identities(identity_inputs: DataFrame) -> DataFrame:
     """Resolve customer records into a conservative identity map without any truth-data input."""
-    records = identity_inputs.dropDuplicates(["_record_key"])
-    signal_rows = _strong_signal_rows(records)
-    profiles = _signal_profiles(signal_rows)
+    records = identity_inputs.dropDuplicates(["_record_key"]).persist(StorageLevel.MEMORY_AND_DISK)
+    signal_rows = _strong_signal_rows(records).persist(StorageLevel.MEMORY_AND_DISK)
+    profiles = _signal_profiles(signal_rows).persist(StorageLevel.MEMORY_AND_DISK)
     ambiguous = _ambiguous_records(signal_rows, profiles)
-    edges = _strong_edges(signal_rows, profiles)
+    edges = _strong_edges(signal_rows, profiles).persist(StorageLevel.MEMORY_AND_DISK)
     conflicts = _conflict_records(edges)
     accepted_edges = _remove_flagged_edges(edges, ambiguous, conflicts)
     labels = _component_labels(records, accepted_edges)
@@ -342,23 +366,20 @@ def resolve_customer_identities(identity_inputs: DataFrame) -> DataFrame:
     )
 
     eligible_for_candidates = (
-        labels.join(component_sizes, "component_anchor")
+        records.join(labels, "_record_key")
+        .join(component_sizes, "component_anchor")
         .filter(F.col("component_size") == 1)
         .join(ambiguous, "_record_key", "left_anti")
         .join(conflicts, "_record_key", "left_anti")
-        .select("_record_key")
-    )
-    candidate_edges = _weak_candidate_edges(records)
-    candidate_edges = (
-        candidate_edges.join(
-            eligible_for_candidates.withColumnRenamed("_record_key", "left_record_key"),
-            "left_record_key",
-        )
-        .join(
-            eligible_for_candidates.withColumnRenamed("_record_key", "right_record_key"),
-            "right_record_key",
+        .select(
+            "_record_key",
+            "source_system",
+            "first_name_normalized",
+            "last_name_normalized",
+            "country_normalized",
         )
     )
+    candidate_edges = _weak_candidate_edges(eligible_for_candidates)
     directed_candidates = candidate_edges.select(
         F.col("left_record_key").alias("_record_key"), F.col("right_record_key").alias("candidate_record_key")
     ).unionByName(
