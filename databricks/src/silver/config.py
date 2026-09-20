@@ -45,13 +45,13 @@ SILVER_TABLES: list[SilverTableConfig] = [
     SilverTableConfig("ecommerce_web_events", "ecommerce_web_events", ("event_id",)),
     SilverTableConfig("ecommerce_cart_events", "ecommerce_cart_events", ("event_id",)),
     # FinTech
-    SilverTableConfig("fintech_customers", "fintech_customers", ("customer_id",)),
+    SilverTableConfig("fintech_customers", "fintech_customers", ("cust_id",)),
     SilverTableConfig("fintech_accounts", "fintech_accounts", ("account_id",)),
     SilverTableConfig("fintech_cards", "fintech_cards", ("card_id",)),
     SilverTableConfig("fintech_transactions", "fintech_transactions", ("transaction_id",)),
     SilverTableConfig("fintech_fraud_events", "fintech_fraud_events", ("fraud_event_id",)),
     # SaaS
-    SilverTableConfig("saas_customers", "saas_customers", ("customer_id",)),
+    SilverTableConfig("saas_customers", "saas_customers", ("user_id",)),
     SilverTableConfig("saas_organizations", "saas_organizations", ("organization_id",)),
     SilverTableConfig("saas_subscriptions", "saas_subscriptions", ("subscription_id",)),
     SilverTableConfig("saas_invoices", "saas_invoices", ("invoice_id",)),
