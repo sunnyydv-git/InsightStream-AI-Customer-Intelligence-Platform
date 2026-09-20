@@ -4,7 +4,6 @@ from functools import reduce
 
 from pyspark.sql import Column, DataFrame, SparkSession
 from pyspark.sql import functions as F
-from pyspark import StorageLevel
 
 from identity.config import (
     CATALOG,
@@ -251,70 +250,29 @@ def _remove_flagged_edges(edges: DataFrame, ambiguous: DataFrame, conflicts: Dat
     )
 
 
-def _component_labels(records: DataFrame, accepted_edges: DataFrame, max_iterations: int = 50) -> DataFrame:
-    """Find deterministic connected components with iterative minimum-anchor propagation."""
-    # The graph is small but reused during every propagation pass. Materializing the two changing
-    # inputs prevents Spark from re-planning all preceding signal joins on each iteration.
-    labels = (
-        records.select("_record_key")
-        .withColumn("component_anchor", F.col("_record_key"))
-        .persist(StorageLevel.MEMORY_AND_DISK)
-    )
-    labels.count()
-    connections = accepted_edges.select(
+def _component_labels(records: DataFrame, accepted_edges: DataFrame) -> DataFrame:
+    """Assign each accepted component its deterministic minimum source-record anchor.
+
+    Ambiguous signals and records with conflicting strong signals have already been excluded.
+    Each remaining signal group has at most one record per source system, and this resolver emits
+    every pair in that group. Therefore every accepted component is a direct same-signal clique,
+    not a multi-hop chain; its minimum direct neighbor is its component minimum. This avoids
+    iterative graph plans and unsupported Serverless DataFrame caching.
+    """
+    neighbors = accepted_edges.select(
         F.col("left_record_key").alias("_record_key"), F.col("right_record_key").alias("neighbor_key")
     ).unionByName(
         accepted_edges.select(
             F.col("right_record_key").alias("_record_key"), F.col("left_record_key").alias("neighbor_key")
         )
-    ).dropDuplicates().persist(StorageLevel.MEMORY_AND_DISK)
-
-    if connections.count() == 0:
-        connections.unpersist()
-        return labels
-
-    for _ in range(max_iterations):
-        neighbor_labels = (
-            connections.join(
-                labels.select(
-                    F.col("_record_key").alias("neighbor_key"),
-                    F.col("component_anchor").alias("neighbor_anchor"),
-                ),
-                "neighbor_key",
-            )
-            .groupBy("_record_key")
-            .agg(F.min("neighbor_anchor").alias("neighbor_anchor"))
-        )
-        updated = (
-            labels.join(neighbor_labels, "_record_key", "left")
-            .select(
-                "_record_key",
-                F.least(F.col("component_anchor"), F.col("neighbor_anchor")).alias("component_anchor"),
-            )
-            .persist(StorageLevel.MEMORY_AND_DISK)
-        )
-        # This one-row aggregate both detects convergence and fully materializes ``updated`` for
-        # the next pass. It replaces the prior repeated full-plan count checks.
-        has_changes = (
-            updated.alias("updated")
-            .join(labels.alias("current"), "_record_key")
-            .agg(
-                F.max(
-                    F.when(
-                        F.col("updated.component_anchor") != F.col("current.component_anchor"), F.lit(1)
-                    ).otherwise(F.lit(0))
-                ).alias("has_changes")
-            )
-            .first()["has_changes"]
-        )
-        if has_changes == 0:
-            updated.unpersist()
-            connections.unpersist()
-            return labels
-        labels.unpersist()
-        labels = updated
-    connections.unpersist()
-    raise RuntimeError("Identity component labeling did not converge within 50 iterations")
+    ).groupBy("_record_key").agg(F.min("neighbor_key").alias("minimum_neighbor_key"))
+    return records.select("_record_key").join(neighbors, "_record_key", "left").select(
+        "_record_key",
+        F.least(
+            F.col("_record_key"),
+            F.coalesce(F.col("minimum_neighbor_key"), F.col("_record_key")),
+        ).alias("component_anchor"),
+    )
 
 
 def _weak_candidate_edges(candidate_records: DataFrame) -> DataFrame:
@@ -345,11 +303,11 @@ def _weak_candidate_edges(candidate_records: DataFrame) -> DataFrame:
 
 def resolve_customer_identities(identity_inputs: DataFrame) -> DataFrame:
     """Resolve customer records into a conservative identity map without any truth-data input."""
-    records = identity_inputs.dropDuplicates(["_record_key"]).persist(StorageLevel.MEMORY_AND_DISK)
-    signal_rows = _strong_signal_rows(records).persist(StorageLevel.MEMORY_AND_DISK)
-    profiles = _signal_profiles(signal_rows).persist(StorageLevel.MEMORY_AND_DISK)
+    records = identity_inputs.dropDuplicates(["_record_key"])
+    signal_rows = _strong_signal_rows(records)
+    profiles = _signal_profiles(signal_rows)
     ambiguous = _ambiguous_records(signal_rows, profiles)
-    edges = _strong_edges(signal_rows, profiles).persist(StorageLevel.MEMORY_AND_DISK)
+    edges = _strong_edges(signal_rows, profiles)
     conflicts = _conflict_records(edges)
     accepted_edges = _remove_flagged_edges(edges, ambiguous, conflicts)
     labels = _component_labels(records, accepted_edges)
