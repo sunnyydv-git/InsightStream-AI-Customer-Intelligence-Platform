@@ -1,4 +1,8 @@
 # Databricks notebook source
+# /// script
+# [tool.databricks.environment]
+# environment_version = "5"
+# ///
 # MAGIC %md
 # MAGIC # Customer Identity Resolution
 # MAGIC
@@ -8,9 +12,13 @@
 
 # COMMAND ----------
 
+# MAGIC %restart_python
+
+# COMMAND ----------
+
 import os
 import sys
-
+from pyspark.sql import functions as F
 _NOTEBOOK_DIR = os.path.dirname(os.path.abspath(__file__)) if "__file__" in dir() else os.getcwd()
 _SRC_PATH = os.path.abspath(os.path.join(_NOTEBOOK_DIR, "..", "src"))
 if _SRC_PATH not in sys.path:
@@ -62,3 +70,69 @@ status_counts = {
 for status in ("matched", "unmatched", "ambiguous", "conflict", "candidate"):
     print(f"[identity] {status}={status_counts.get(status, 0)}")
 print(f"[identity] schema={written_df.schema.simpleString()}")
+
+# COMMAND ----------
+
+print("Source total:", 701 + 993 + 561)
+print("Identity map total:", spark.table(
+    "insightstream_dev.silver.customer_identity_map"
+).count())
+
+# COMMAND ----------
+
+display(
+    spark.table("insightstream_dev.silver.customer_identity_map")
+    .groupBy("match_status")
+    .count()
+    .orderBy("match_status")
+)
+
+# COMMAND ----------
+
+identity_df = spark.table(
+    "insightstream_dev.silver.customer_identity_map"
+)
+
+source_df = load_identity_inputs(spark)
+
+missing_df = (
+    source_df
+    .select(
+        "source_system",
+        "source_table",
+        "source_customer_id"
+    )
+    .join(
+        identity_df.select(
+            "source_system",
+            "source_table",
+            "source_customer_id"
+        ),
+        ["source_system", "source_table", "source_customer_id"],
+        "left_anti"
+    )
+)
+
+print(f"Missing identity records: {missing_df.count()}")
+display(missing_df)
+
+
+# COMMAND ----------
+
+identity_df.groupBy("canonical_customer_id").count().orderBy("count", ascending=False).show(10)
+
+# COMMAND ----------
+
+display(
+    identity_df
+    .groupBy("canonical_customer_id")
+    .agg(
+        F.count("*").alias("source_records"),
+        F.collect_set("source_system").alias("systems")
+    )
+    .filter(F.col("source_records") > 1)
+    .orderBy(F.col("source_records").desc())
+)
+
+# COMMAND ----------
+

@@ -1,4 +1,8 @@
 # Databricks notebook source
+# /// script
+# [tool.databricks.environment]
+# environment_version = "5"
+# ///
 # MAGIC %md
 # MAGIC # Silver Transformation
 # MAGIC
@@ -66,3 +70,6 @@ for table_config in table_configs:
     )
 
 print(f"Silver transformation complete for {len(table_configs)} table(s).")
+
+# COMMAND ----------
+

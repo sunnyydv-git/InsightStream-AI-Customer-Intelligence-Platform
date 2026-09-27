@@ -1,4 +1,8 @@
 # Databricks notebook source
+# /// script
+# [tool.databricks.environment]
+# environment_version = "5"
+# ///
 # MAGIC %md
 # MAGIC # Bronze Ingestion
 # MAGIC
@@ -11,6 +15,10 @@
 # MAGIC [databricks/README.md](../README.md)).
 # MAGIC
 # MAGIC Runs on **Databricks Serverless** — no cluster configuration required.
+
+# COMMAND ----------
+
+# MAGIC %restart_python
 
 # COMMAND ----------
 
@@ -41,9 +49,13 @@ from bronze.ingestion import ensure_bronze_schema, ingest_table
 
 # COMMAND ----------
 
-# dbutils.widgets.text("bronze_table", "all")
-dbutils.widgets.text("bronze_table", "ecommerce_customers")
+dbutils.widgets.remove("bronze_table")
+dbutils.widgets.text("bronze_table", "all")
+
+# COMMAND ----------
+
 selected_table = dbutils.widgets.get("bronze_table").strip()
+print(f"Selected table: {selected_table}")
 
 # COMMAND ----------
 
@@ -65,3 +77,6 @@ for table_config in table_configs:
     )
 
 print(f"Bronze ingestion complete for {len(table_configs)} table(s).")
+
+# COMMAND ----------
+

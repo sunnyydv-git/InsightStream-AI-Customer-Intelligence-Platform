@@ -37,5 +37,17 @@ GOLD_TABLES = {
     "fintech_customer_metrics": GoldTableConfig(
         name="fintech_customer_metrics",
         description="Customer-level FinTech transaction metrics.",
+    ),    
+    "fintech_fraud_metrics": GoldTableConfig(
+        name="fintech_fraud_metrics",
+        description="Customer-level FinTech fraud event metrics.",
+    ),
+        "fintech_account_metrics": GoldTableConfig(
+        name="fintech_account_metrics",
+        description="Customer-level FinTech account metrics.",
+    ),
+    "fintech_card_metrics": GoldTableConfig(
+    name="fintech_card_metrics",
+    description="Customer-level FinTech card metrics.",
     ),
 }

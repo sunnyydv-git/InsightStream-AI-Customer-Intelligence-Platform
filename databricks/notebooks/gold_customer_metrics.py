@@ -1,4 +1,8 @@
 # Databricks notebook source
+# /// script
+# [tool.databricks.environment]
+# environment_version = "6"
+# ///
 # MAGIC %md
 # MAGIC # Gold Customer Metrics
 # MAGIC
@@ -134,3 +138,21 @@ elif selected_table == "all":
 print(
     f"Gold metric processing complete for: {selected_table}"
 )
+
+# COMMAND ----------
+
+# MAGIC %sql
+# MAGIC SELECT
+# MAGIC     COUNT(*) AS source_rows,
+# MAGIC     COUNT(DISTINCT transaction_id) AS distinct_transactions
+# MAGIC FROM insightstream_dev.silver.fintech_transactions;
+
+# COMMAND ----------
+
+# MAGIC %sql
+# MAGIC SELECT
+# MAGIC     SUM(total_transactions) AS gold_transaction_count
+# MAGIC FROM insightstream_dev.gold.fintech_customer_metrics;
+
+# COMMAND ----------
+
