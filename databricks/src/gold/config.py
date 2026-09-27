@@ -50,4 +50,16 @@ GOLD_TABLES = {
     name="fintech_card_metrics",
     description="Customer-level FinTech card metrics.",
     ),
+    "saas_subscription_metrics": GoldTableConfig(
+    name="saas_subscription_metrics",
+    description="Organization-level SaaS subscription metrics.",
+    ),
+    "saas_usage_metrics": GoldTableConfig(
+    name="saas_usage_metrics",
+    description="User-level SaaS product usage metrics.",
+    ),
+    "saas_billing_metrics": GoldTableConfig(
+    name="saas_billing_metrics",
+    description="Organization-level SaaS billing and invoice metrics.",
+    ),
 }
